@@ -1,0 +1,24 @@
+{
+  "id": "./",
+  "name": "Awlad Roshdy Manager | أولاد رشدي",
+  "short_name": "أولاد رشدي",
+  "description": "إدارة وأرشفة شركات الموردين وفواتير السوبر ماركت — يعمل بدون إنترنت.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#2E7D32",
+  "theme_color": "#2E7D32",
+  "lang": "ar",
+  "dir": "rtl",
+  "categories": ["business", "productivity", "finance"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "إضافة فاتورة", "short_name": "فاتورة جديدة", "url": "./index.html#/invoices/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "إضافة شركة", "short_name": "شركة جديدة", "url": "./index.html#/companies/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

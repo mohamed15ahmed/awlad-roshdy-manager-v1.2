@@ -1,0 +1,58 @@
+rules_version = '2';
+
+// =========================================================
+// Firebase Storage Security Rules — Awlad Roshdy Manager
+//
+// Storage paths (brief section 31):
+//   users/{userId}/companies/{companyId}/invoices/{invoiceId}/file
+//   users/{userId}/companies/{companyId}/invoices/{invoiceId}/attachments/{attachmentId}
+//
+// Only the owning, authenticated user may read or write their own
+// folder. File type and size are validated server-side here — never
+// trust client-side validation alone (defense in depth alongside
+// js/security.js's validateFile()).
+// =========================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+    function isAllowedType() {
+      return request.resource.contentType.matches('image/jpeg')
+          || request.resource.contentType.matches('image/png')
+          || request.resource.contentType.matches('image/webp')
+          || request.resource.contentType.matches('image/heic')
+          || request.resource.contentType.matches('application/pdf');
+    }
+    function isUnderSizeLimit() {
+      return request.resource.size < 15 * 1024 * 1024; // 15 MB, matches js/security.js MAX_FILE_SIZE
+    }
+
+    match /users/{userId}/companies/{companyId}/invoices/{invoiceId}/file {
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId) && isAllowedType() && isUnderSizeLimit();
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/companies/{companyId}/invoices/{invoiceId}/attachments/{attachmentId} {
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId) && isAllowedType() && isUnderSizeLimit();
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/voice_notes/{voiceNoteId} {
+      allow read: if isOwner(userId);
+      allow write: if isOwner(userId)
+        && request.resource.contentType.matches('audio/.*')
+        && request.resource.size < 10 * 1024 * 1024;
+      allow delete: if isOwner(userId);
+    }
+
+    // No public files anywhere in this bucket.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
