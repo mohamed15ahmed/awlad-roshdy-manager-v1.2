@@ -11,6 +11,18 @@ import { getSetting, setSetting, addAuditLog } from "./db.js";
 import { hashPassword, verifyPassword, registerFailedAttempt, clearLoginThrottle, isLockedOut } from "./security.js";
 
 const SESSION_KEY = "__session__";
+// الجلسة بتفضل محفوظة على الجهاز (localStorage) عشان صاحب المحل يسجّل
+// دخول مرة واحدة ويدخل على طول بعد كده، من غير ما يكتب الإيميل
+// والباسورد كل مرة. الصلاحية 180 يوم وبتتجدد مع الاستخدام، وتسجيل
+// الخروج اليدوي أو القفل التلقائي (لو فعّله من الإعدادات) بينهيها.
+const SESSION_DAYS = 180;
+
+function saveSession(email) {
+  const now = Date.now();
+  const value = JSON.stringify({ email, at: now, expiresAt: now + SESSION_DAYS * 86400000 });
+  try { localStorage.setItem(SESSION_KEY, value); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+}
 
 export async function isSetupComplete() {
   const admin = await getSetting("admin_account");
@@ -48,7 +60,7 @@ export async function beginSession() {
   const admin = await getSetting("admin_account");
   if (!admin) return;
   await setSetting("current_user_email", admin.email);
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify({ email: admin.email, at: Date.now() }));
+  saveSession(admin.email);
 }
 
 /** Creates (or replaces) the recovery key. Returns the readable key — shown ONCE. */
@@ -113,7 +125,7 @@ export async function changeEmail(newEmail, password) {
   const admin = await getSetting("admin_account");
   await setSetting("admin_account", { ...admin, email });
   await setSetting("current_user_email", email);
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify({ email, at: Date.now() }));
+  saveSession(email);
   await addAuditLog("EMAIL_CHANGED", "user", email);
   return { ok: true, email };
 }
@@ -133,9 +145,18 @@ export async function setupAdmin(email, password) {
 }
 
 // ---- Auto-lock setting (minutes; 0 = off) ---------------------------
+// الافتراضي من v1.3: مقفول، عشان الدخول يبقى مباشر. اللي عايز حماية
+// إضافية يفعّله من الإعدادات ← الأمان. الترحيل بيحصل مرة واحدة بس
+// للأجهزة اللي كانت على الافتراضي القديم (15 دقيقة).
 export async function getAutoLockMinutes() {
-  const v = await getSetting("auto_lock_minutes", 15);
-  return Number.isFinite(Number(v)) ? Number(v) : 15;
+  const migrated = await getSetting("auto_lock_v13_migrated", false);
+  if (!migrated) {
+    await setSetting("auto_lock_minutes", 0);
+    await setSetting("auto_lock_v13_migrated", true);
+    return 0;
+  }
+  const v = await getSetting("auto_lock_minutes", 0);
+  return Number.isFinite(Number(v)) ? Number(v) : 0;
 }
 export async function setAutoLockMinutes(m) {
   await setSetting("auto_lock_minutes", Number(m) || 0);
@@ -161,14 +182,32 @@ export async function login(email, password) {
 
   clearLoginThrottle();
   await setSetting("current_user_email", admin.email);
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify({ email: admin.email, at: Date.now() }));
+  saveSession(admin.email);
   await addAuditLog("LOGIN_SUCCESS", "user", admin.email);
   return { ok: true };
 }
 
 export function getSession() {
-  try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null"); }
-  catch { return null; }
+  try {
+    let raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) {
+      // ترحيل جلسة v1.2 (كانت في sessionStorage) من غير ما نطلب دخول جديد
+      raw = sessionStorage.getItem(SESSION_KEY);
+      if (raw) {
+        const old = JSON.parse(raw);
+        if (old?.email) { saveSession(old.email); raw = localStorage.getItem(SESSION_KEY); }
+      }
+    }
+    const session = JSON.parse(raw || "null");
+    if (!session?.email) return null;
+    if (session.expiresAt && Date.now() > session.expiresAt) {
+      localStorage.removeItem(SESSION_KEY);
+      return null;
+    }
+    // تجديد الصلاحية مع الاستخدام (مرة في اليوم بالكتير)
+    if (!session.at || Date.now() - session.at > 86400000) saveSession(session.email);
+    return session;
+  } catch { return null; }
 }
 
 export function isAuthenticated() {
@@ -178,5 +217,6 @@ export function isAuthenticated() {
 export async function logout() {
   const s = getSession();
   if (s) await addAuditLog("LOGOUT", "user", s.email);
-  sessionStorage.removeItem(SESSION_KEY);
+  try { localStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
 }

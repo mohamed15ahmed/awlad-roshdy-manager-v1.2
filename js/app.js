@@ -190,7 +190,7 @@ function closeFab() {
 // next person who picks up the phone has to enter the password.
 // (Data stays on the device — only the session is closed.)
 // ---------------------------------------------------------------
-let lockMinutes = 15;
+let lockMinutes = 0; // الافتراضي: الدخول مباشر من غير قفل تلقائي (يتفعّل من الإعدادات)
 let lastActivity = Date.now();
 async function loadAutoLock() { lockMinutes = await getAutoLockMinutes(); }
 function noteActivity() { lastActivity = Date.now(); }
@@ -235,6 +235,16 @@ function showFatal(message) {
   ]));
 }
 
+
+// مزامنة مؤجلة بمهلة، عشان كذا تعديل ورا بعض يبقوا مزامنة واحدة.
+// صامتة تماماً لو السحابة مش مفعّلة أو الجهاز مش مربوط أو أوفلاين.
+let syncTimer = null;
+function scheduleSync(delayMs) {
+  if (!isFirebaseConfigured()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { processQueue().catch(() => {}); }, delayMs);
+}
+
 async function bootstrap() {
   try {
     await openDB();
@@ -254,9 +264,25 @@ async function bootstrap() {
   renderShellChrome();
   wireFab();
 
-  window.addEventListener("online", () => { updateConnectionUI(); processQueue().catch(() => {}); });
+  window.addEventListener("online", () => { updateConnectionUI(); scheduleSync(500); });
   window.addEventListener("offline", updateConnectionUI);
   window.addEventListener("hashchange", route);
+
+  // المزامنة السحابية (لو مفعّلة ومربوطة): بعد أي تعديل، وكل دقيقة
+  // والتطبيق مفتوح، ولما يرجع للواجهة — عشان الموبايل التاني يوصله
+  // الجديد لوحده من غير ما حد يضغط حاجة.
+  window.addEventListener("awlad:data-changed", () => scheduleSync(2500));
+  setInterval(() => { if (isAuthenticated()) scheduleSync(0); }, 60_000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && isAuthenticated()) scheduleSync(500);
+  });
+
+  // زر تثبيت التطبيق على الشاشة الرئيسية (بيظهر في الإعدادات)
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    window.__installPrompt = e;
+    window.dispatchEvent(new CustomEvent("awlad:install-available"));
+  });
 
   // Splash: verify auth + local DB readiness, then continue.
   const setupDone = await isSetupComplete();
@@ -267,7 +293,7 @@ async function bootstrap() {
   if (!location.hash) location.hash = "#/dashboard";
   route();
 
-  if (navigator.onLine) processQueue().catch(() => {});
+  if (navigator.onLine && isAuthenticated()) scheduleSync(1000);
 
   if ("serviceWorker" in navigator) {
     let hadController = !!navigator.serviceWorker.controller;

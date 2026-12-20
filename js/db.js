@@ -5,7 +5,7 @@
 // =========================================================
 
 const DB_NAME = "awladRoshdyDB";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -16,6 +16,12 @@ export function openDB() {
 
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
+      const has = (name) => db.objectStoreNames.contains(name);
+      if (has("companies")) {
+        // ترقية من v1: البيانات زي ما هي، بنضيف مخزن الحذف النهائي بس
+        if (!has("tombstones")) db.createObjectStore("tombstones", { keyPath: "id" });
+        return;
+      }
 
       const companies = db.createObjectStore("companies", { keyPath: "id" });
       companies.createIndex("company_name", "company_name", { unique: false });
@@ -40,6 +46,8 @@ export function openDB() {
       syncQueue.createIndex("entity_type", "entity_type", { unique: false });
 
       db.createObjectStore("settings", { keyPath: "key" });
+      // الحذف النهائي، عشان يتنقل لباقي الأجهزة في المزامنة وما يرجعش
+      db.createObjectStore("tombstones", { keyPath: "id" });
 
       const auditLogs = db.createObjectStore("auditLogs", { keyPath: "id" });
       auditLogs.createIndex("created_at", "created_at", { unique: false });
@@ -153,4 +161,17 @@ export async function estimateStorageUsage() {
     } catch { /* ignore */ }
   }
   return { usage: 0, quota: 0 };
+}
+
+/** سجّل حذفاً نهائياً عشان المزامنة توصّله لباقي الأجهزة. */
+export async function addTombstone(entityType, entityId) {
+  try {
+    await dbPut("tombstones", {
+      id: `${entityType}:${entityId}`,
+      entity_type: entityType,
+      entity_id: entityId,
+      deleted_at: new Date().toISOString(),
+      sync_status: "pending",
+    });
+  } catch { /* مخزن قديم قبل الترقية — الحذف المحلي تم على أي حال */ }
 }

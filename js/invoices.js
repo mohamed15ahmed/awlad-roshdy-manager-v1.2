@@ -2,7 +2,7 @@
 // invoices.js — invoice CRUD, file handling, search & stats
 // (brief sections 17-26, 38).
 // =========================================================
-import { dbPut, dbGet, dbGetAll, dbGetAllByIndex, dbDelete, addAuditLog } from "./db.js";
+import { dbPut, dbGet, dbGetAll, dbGetAllByIndex, dbDelete, addAuditLog, addTombstone } from "./db.js";
 import { uuid, nowIso } from "./utils.js";
 import { sanitizeText, validateFile, safeFileName } from "./security.js";
 import { compressImageIfNeeded } from "./images.js";
@@ -105,7 +105,7 @@ export async function updateInvoice(id, data, newFile) {
     total: Number(data.total) || 0,
     notes: sanitizeText(data.notes),
     updated_at: nowIso(),
-    sync_status: existing.sync_status === "synced" ? "pending" : existing.sync_status,
+    sync_status: "pending",
   };
   if (newFile) {
     updated.file_blob = newFile;
@@ -124,6 +124,7 @@ export async function softDeleteInvoice(id) {
   const inv = await dbGet("invoices", id);
   if (!inv) return null;
   inv.deleted_at = nowIso();
+  inv.updated_at = inv.deleted_at;
   inv.sync_status = "pending";
   await dbPut("invoices", inv);
   await enqueueOperation(OP_TYPES.DELETE_INVOICE, "invoice", id, {});
@@ -135,8 +136,10 @@ export async function restoreInvoice(id) {
   const inv = await dbGet("invoices", id);
   if (!inv) return null;
   inv.deleted_at = null;
+  inv.updated_at = nowIso();
   inv.sync_status = "pending";
   await dbPut("invoices", inv);
+  await enqueueOperation(OP_TYPES.UPDATE_INVOICE, "invoice", id, {});
   await addAuditLog("RESTORE_INVOICE", "invoice", id);
   return inv;
 }
@@ -144,8 +147,10 @@ export async function restoreInvoice(id) {
 /** Permanently remove an invoice AND its attachments (used only from Trash, after confirmation). */
 export async function purgeInvoice(id) {
   const atts = await dbGetAllByIndex("attachments", "invoice_id", id);
-  for (const a of atts) await dbDelete("attachments", a.id);
+  for (const a of atts) { await dbDelete("attachments", a.id); await addTombstone("attachment", a.id); }
   await dbDelete("invoices", id);
+  await addTombstone("invoice", id);
+  await enqueueOperation(OP_TYPES.DELETE_INVOICE, "invoice", id, {});
   await addAuditLog("PURGE_INVOICE", "invoice", id);
 }
 
@@ -165,6 +170,7 @@ export async function addAttachment(invoiceId, file) {
     file_type: file.type,
     file_size: file.size,
     created_at: nowIso(),
+    updated_at: nowIso(),
     sync_status: "local",
   };
   await dbPut("attachments", attachment);

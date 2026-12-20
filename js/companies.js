@@ -1,7 +1,7 @@
 // =========================================================
 // companies.js — supplier company CRUD (brief sections 14-16).
 // =========================================================
-import { dbPut, dbGet, dbGetAll, dbGetAllByIndex, dbDelete, addAuditLog } from "./db.js";
+import { dbPut, dbGet, dbGetAll, dbGetAllByIndex, dbDelete, addAuditLog, addTombstone } from "./db.js";
 import { uuid, nowIso, isValidPhone } from "./utils.js";
 import { sanitizeText } from "./security.js";
 import { enqueueOperation, OP_TYPES } from "./sync.js";
@@ -68,7 +68,7 @@ export async function updateCompany(id, data) {
     notes: sanitizeText(data.notes),
     is_favorite: !!data.is_favorite,
     updated_at: nowIso(),
-    sync_status: existing.sync_status === "synced" ? "pending" : existing.sync_status,
+    sync_status: "pending",
   };
   await dbPut("companies", updated);
   await enqueueOperation(OP_TYPES.UPDATE_COMPANY, "company", id, updated);
@@ -81,7 +81,9 @@ export async function toggleFavorite(id) {
   if (!c) return null;
   c.is_favorite = !c.is_favorite;
   c.updated_at = nowIso();
+  c.sync_status = "pending";
   await dbPut("companies", c);
+  await enqueueOperation(OP_TYPES.UPDATE_COMPANY, "company", id, {});
   return c;
 }
 
@@ -110,12 +112,14 @@ export async function softDeleteCompany(id) {
     inv.deleted_at = now;
     inv.deleted_with_company = id;
     inv.updated_at = now;
+    inv.sync_status = "pending";
     await dbPut("invoices", inv);
   }
   await enqueueOperation(OP_TYPES.DELETE_COMPANY, "company", id, {});
   await addAuditLog("DELETE_COMPANY", "company", id);
   return c;
 }
+
 
 export async function restoreCompany(id) {
   const c = await dbGet("companies", id);
@@ -130,9 +134,11 @@ export async function restoreCompany(id) {
       inv.deleted_at = null;
       delete inv.deleted_with_company;
       inv.updated_at = nowIso();
+      inv.sync_status = "pending";
       await dbPut("invoices", inv);
     }
   }
+  await enqueueOperation(OP_TYPES.UPDATE_COMPANY, "company", id, {});
   await addAuditLog("RESTORE_COMPANY", "company", id);
   return c;
 }
@@ -142,6 +148,8 @@ export async function purgeCompany(id) {
   const invs = await dbGetAllByIndex("invoices", "company_id", id);
   for (const inv of invs) await purgeInvoice(inv.id);
   await dbDelete("companies", id);
+  await addTombstone("company", id);
+  await enqueueOperation(OP_TYPES.DELETE_COMPANY, "company", id, {});
   await addAuditLog("PURGE_COMPANY", "company", id);
 }
 
