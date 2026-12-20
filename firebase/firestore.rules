@@ -1,76 +1,22 @@
 rules_version = '2';
 
 // =========================================================
-// Firestore Security Rules — Awlad Roshdy Manager
+// Firestore Security Rules — Awlad Roshdy Manager (v1.3)
 //
-// Every document is scoped to owner_id (the authenticated user's uid).
-// A user can only ever read/write their own companies, invoices,
-// attachments, voice notes, and settings. Deploy with:
-//   firebase deploy --only firestore:rules
-// and test with the Firebase Emulator Suite before going live.
+// كل البيانات تحت users/{uid}/... وصاحب الحساب بس (نفس uid)
+// يقدر يقرأ ويكتب فيها. أي حد تاني — حتى لو معاه لينك التطبيق
+// وبيانات Firebase — ما يقدرش يوصل لبيانات غيره.
+//
+// النشر: Firebase Console ← Firestore Database ← Rules ←
+// الصق الملف ده كله ← Publish. (أو: firebase deploy --only firestore:rules)
 // =========================================================
 
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    function isSignedIn() {
-      return request.auth != null;
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
     }
-    function isOwner(resourceOwnerId) {
-      return isSignedIn() && request.auth.uid == resourceOwnerId;
-    }
-    function ownerIdUnchanged() {
-      return request.resource.data.owner_id == resource.data.owner_id;
-    }
-
-    match /companies/{companyId} {
-      allow read, update, delete: if isOwner(resource.data.owner_id);
-      allow create: if isSignedIn() && request.resource.data.owner_id == request.auth.uid;
-      allow update: if isOwner(resource.data.owner_id) && ownerIdUnchanged();
-    }
-
-    match /invoices/{invoiceId} {
-      allow read, delete: if isOwner(resource.data.owner_id);
-      allow create: if isSignedIn()
-        && request.resource.data.owner_id == request.auth.uid
-        && request.resource.data.total is number
-        && request.resource.data.total >= 0;
-      allow update: if isOwner(resource.data.owner_id) && ownerIdUnchanged();
-    }
-
-    match /attachments/{attachmentId} {
-      allow read, write: if isSignedIn() && request.resource.data.owner_id == request.auth.uid;
-      allow read, delete: if isOwner(resource.data.owner_id);
-    }
-
-    match /voice_notes/{voiceNoteId} {
-      allow read, write: if isSignedIn() && request.resource.data.owner_id == request.auth.uid;
-      allow read, delete: if isOwner(resource.data.owner_id);
-    }
-
-    match /ai_extractions/{docId} {
-      allow read: if isOwner(resource.data.owner_id);
-      allow write: if false; // written only by a trusted backend / Cloud Function, never directly by clients
-    }
-
-    match /audit_logs/{logId} {
-      allow read: if isOwner(resource.data.owner_id);
-      allow create: if isSignedIn() && request.resource.data.owner_id == request.auth.uid;
-      allow update, delete: if false; // audit logs are append-only
-    }
-
-    match /settings/{settingId} {
-      allow read, write: if isOwner(resource.data.owner_id) ||
-        (isSignedIn() && request.resource.data.owner_id == request.auth.uid);
-    }
-
-    match /users/{userId} {
-      allow read, update: if isSignedIn() && request.auth.uid == userId;
-      allow create: if isSignedIn() && request.auth.uid == userId;
-      allow delete: if false;
-    }
-
-    // Deny everything else by default.
+    // كل حاجة تانية مقفولة
     match /{document=**} {
       allow read, write: if false;
     }
