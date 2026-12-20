@@ -9,7 +9,7 @@
 //    runs a mix of new and old files after an update, and still works offline.
 //  - Fonts & icons (never change without a version bump): cache-first.
 // =========================================================
-const CACHE_VERSION = "v4-1.2.0";
+const CACHE_VERSION = "v6-1.3.1";
 const CACHE_NAME = `awlad-roshdy-shell-${CACHE_VERSION}`;
 
 const PRECACHE_URLS = [
@@ -25,6 +25,8 @@ const PRECACHE_URLS = [
   "./js/i18n.js",
   "./js/auth.js",
   "./js/firebase-init.js",
+  "./js/cloud-config.js",
+  "./js/cloud.js",
   "./js/sync.js",
   "./js/companies.js",
   "./js/invoices.js",
