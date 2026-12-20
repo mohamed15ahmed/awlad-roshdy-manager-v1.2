@@ -5,16 +5,17 @@ import { logout, hasRecoveryKey, verifyCurrentPassword, getAutoLockMinutes, setA
 import { isEmailResetConfigured, pingService, maskEmail, describeError } from "../email-reset.js";
 import { hashPassword } from "../security.js";
 import { importBackup, getBackupStatus } from "../backup.js";
-import { isFirebaseConfigured } from "../firebase-init.js";
+import { getCloudStatus, cloudSignIn, cloudSignUp, cloudUnlink, cloudPasswordReset, syncNow } from "../cloud.js";
 import { openConfirmSheet, openSheet, closeSheet } from "./ui-helpers.js";
 import { startBackupFlow } from "./backup-ui.js";
 import { showRecoveryKeySheet } from "./auth.js";
 
 export async function renderSettingsScreen(container, navigate, onLogout, renderShell, onAutoLockChanged) {
-  const [admin, theme, storageEst, backup, recoveryOk, lockMin, persisted] = await Promise.all([
+  const [admin, theme, storageEst, backup, recoveryOk, lockMin, persisted, cloud] = await Promise.all([
     getSetting("admin_account"), getSetting("theme", "light"), estimateStorageUsage(), getBackupStatus(),
     hasRecoveryKey(), getAutoLockMinutes(),
     (navigator.storage && navigator.storage.persisted) ? navigator.storage.persisted() : Promise.resolve(false),
+    getCloudStatus(),
   ]);
   const redraw = () => renderSettingsScreen(container, navigate, onLogout, renderShell, onAutoLockChanged);
 
@@ -59,6 +60,81 @@ export async function renderSettingsScreen(container, navigate, onLogout, render
 
   const usagePct = storageEst.quota ? Math.min(100, Math.round((storageEst.usage / storageEst.quota) * 100)) : 0;
 
+
+  // ---- cloud sync section ----
+  function cloudSection() {
+    if (!cloud.configured) {
+      return h("div", { class: "settings-group" }, [
+        h("h2", {}, "المزامنة السحابية (أكتر من موبايل)"),
+        h("div", { class: "banner info" },
+          "غير مفعّلة في النسخة دي. البيانات محفوظة على الجهاز ده بس، وكل موبايل له بياناته لوحده. " +
+          "لتفعيلها: اعمل مشروع Firebase مجاني والصق بياناته في js/cloud-config.js — الخطوات بالعربي في ملف SETUP-CLOUD-AR.md. " +
+          "بعدها اربط كل موبايل بنفس الإيميل والباسورد مرة واحدة، والبيانات هتتزامن لوحدها."),
+      ]);
+    }
+    if (!cloud.linked) {
+      return h("div", { class: "settings-group" }, [
+        h("h2", {}, "المزامنة السحابية (أكتر من موبايل)"),
+        h("div", { class: "banner warning" },
+          "المزامنة مفعّلة لكن الجهاز ده لسه مش مربوط بحساب. اربطه مرة واحدة بس، وبعدها كل حاجة هتتزامن تلقائياً ومش هيطلب منك حاجة تاني."),
+        h("button", { class: "btn btn-primary", attrs: { type: "button" },
+          on: { click: () => openCloudLink(admin?.email, redraw) } }, "ربط هذا الجهاز بحساب المزامنة"),
+        h("p", { class: "hint-text" },
+          "على أول موبايل اختار «إنشاء الحساب»، وعلى أي موبايل تاني اختار «ربط الحساب» بنفس الإيميل والباسورد بالظبط."),
+      ]);
+    }
+    const statusLines = [
+      `مربوط بالحساب: ${cloud.email}`,
+      cloud.lastSync ? `آخر مزامنة ناجحة: ${formatDateDisplay(cloud.lastSync)}` : "لسه ما حصلتش مزامنة ناجحة",
+      cloud.pending ? `${cloud.pending} سجل لسه ما اتزامنش (هيتزامن لوحده لما النت يرجع)` : "كل البيانات متزامنة ✓",
+    ];
+    return h("div", { class: "settings-group" }, [
+      h("h2", {}, "المزامنة السحابية (أكتر من موبايل)"),
+      h("div", { class: cloud.lastError ? "banner warning" : "banner success" },
+        cloud.lastError ? `آخر محاولة مزامنة فشلت: ${cloud.lastError}` : statusLines.join(" — ")),
+      h("div", { class: "btn-row" }, [
+        h("button", { class: "btn btn-primary", attrs: { type: "button" }, on: { click: async (e) => {
+          e.target.disabled = true; e.target.textContent = "جارِ المزامنة...";
+          const r = await syncNow();
+          toast(r.ok ? `تمت المزامنة ✓ (اترفع ${r.pushed}، نزل ${r.pulled})` : `ما تمتش المزامنة: ${r.reason}`, r.ok ? "success" : "warning", 6000);
+          redraw();
+        } } }, "مزامنة الآن"),
+        h("button", { class: "btn btn-outline", attrs: { type: "button" }, on: { click: async () => {
+          const ok = await openConfirmSheet("فصل الجهاز ده عن حساب المزامنة؟ البيانات اللي على الجهاز هتفضل زي ما هي، بس مش هتتزامن لحد ما تربطه تاني.", { danger: false, confirmLabel: "فصل" });
+          if (ok) { await cloudUnlink(); toast("تم فصل الجهاز عن المزامنة", "info"); redraw(); }
+        } } }, "فصل الجهاز"),
+      ]),
+      h("p", { class: "hint-text" }, statusLines.join(" · ")),
+    ]);
+  }
+
+  // ---- install-to-home-screen section ----
+  function installSection() {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
+    if (standalone) {
+      return h("div", { class: "settings-group" }, [
+        h("h2", {}, "تثبيت التطبيق"),
+        h("div", { class: "banner success" }, "التطبيق مثبّت على الشاشة الرئيسية ✓ — افتحه من الأيقونة على طول."),
+      ]);
+    }
+    const btn = h("button", { class: "btn btn-primary", attrs: { type: "button" }, on: { click: async () => {
+      const promptEvent = window.__installPrompt;
+      if (promptEvent) {
+        promptEvent.prompt();
+        const choice = await promptEvent.userChoice.catch(() => null);
+        if (choice?.outcome === "accepted") { window.__installPrompt = null; toast("تم تثبيت التطبيق ✓", "success"); redraw(); }
+      } else {
+        toast("من قائمة المتصفح (⋮) اختار «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية». على آيفون: زر المشاركة ← «إضافة إلى الشاشة الرئيسية».", "info", 9000);
+      }
+    } } }, "تثبيت التطبيق على الشاشة الرئيسية");
+    return h("div", { class: "settings-group" }, [
+      h("h2", {}, "تثبيت التطبيق"),
+      btn,
+      h("p", { class: "hint-text" },
+        "التثبيت بيخليه يفتح زي أي تطبيق عادي من أيقونته، وبيحمي البيانات من المسح التلقائي. افتحه دايماً من نفس اللينك/الأيقونة — البيانات مربوطة باللينك."),
+    ]);
+  }
+
   const node = h("div", {}, [
     h("div", { class: "screen-title-bar" }, [h("h1", {}, t("settings_title"))]),
 
@@ -89,7 +165,7 @@ export async function renderSettingsScreen(container, navigate, onLogout, render
         chevron(),
       ]),
       h("div", { class: "settings-row", style: { cursor: "pointer", color: "var(--c-error)" }, on: { click: async () => {
-        const ok = await openConfirmSheet("هل تريد تسجيل الخروج؟", { danger: false, confirmLabel: t("logout") });
+        const ok = await openConfirmSheet("تسجيل الخروج؟ هتحتاج تكتب الإيميل والباسورد تاني عشان تدخل. لو عايز تدخل على طول كل مرة، ما تسجّلش خروج.", { danger: false, confirmLabel: t("logout") });
         if (ok) { await logout(); onLogout(); }
       } } }, [h("span", {}, t("logout")), chevron()]),
     ]),
@@ -156,13 +232,8 @@ export async function renderSettingsScreen(container, navigate, onLogout, render
       } } }, [h("span", {}, t("clear_cache")), chevron()]),
     ]),
 
-    // ---- CLOUD (honest status) ----
-    h("div", { class: "settings-group" }, [
-      h("h2", {}, "المزامنة السحابية"),
-      h("div", { class: "banner info" }, isFirebaseConfigured()
-        ? "متصل بالسحابة"
-        : "غير مفعّلة. بياناتك محفوظة على هذا الجهاز فقط، فاعتمد على النسخ الاحتياطي المنتظم. وكل جهاز له بياناته الخاصة."),
-    ]),
+    cloudSection(),
+    installSection(),
 
     h("div", { class: "settings-group" }, [
       h("div", { class: "settings-row", style: { cursor: "pointer" }, on: { click: () => navigate("#/about") } }, [h("span", {}, t("about_title")), chevron()]),
@@ -228,5 +299,62 @@ function openChangePassword() {
       closeSheet();
       toast(t("saved_success"), "success");
     } } }, t("save")),
+  ]));
+}
+
+// ---------------------------------------------------------------
+// ربط الجهاز بحساب المزامنة (مرة واحدة بس لكل جهاز)
+// ---------------------------------------------------------------
+function openCloudLink(prefillEmail, redraw) {
+  const email = h("input", { attrs: { type: "email", placeholder: "الإيميل", autocomplete: "email", dir: "ltr", value: prefillEmail || "" } });
+  const pw = h("input", { attrs: { type: "password", placeholder: "كلمة مرور حساب المزامنة", autocomplete: "current-password" } });
+  const err = h("div", { class: "banner error", style: { display: "none" } });
+  const fail = (m) => { err.textContent = m; err.style.display = "flex"; };
+
+  async function act(mode, btn) {
+    err.style.display = "none";
+    if (!/^\S+@\S+\.\S+$/.test(email.value.trim())) return fail("اكتب إيميل صحيح.");
+    if (pw.value.length < 6) return fail("كلمة المرور لازم 6 حروف على الأقل (ويُفضّل 8+).");
+    btn.disabled = true;
+    const original = btn.textContent;
+    btn.textContent = "جارِ الربط...";
+    try {
+      if (mode === "signup") await cloudSignUp(email.value, pw.value);
+      else await cloudSignIn(email.value, pw.value);
+      closeSheet();
+      toast("تم ربط الجهاز ✓ — جارِ أول مزامنة...", "success", 6000);
+      const r = await syncNow();
+      toast(r.ok ? `أول مزامنة تمت ✓ (اترفع ${r.pushed}، نزل ${r.pulled})` : `الربط تم، بس المزامنة لسه: ${r.reason}`, r.ok ? "success" : "warning", 7000);
+      redraw();
+    } catch (e) {
+      fail(e.message || "حصلت مشكلة. تأكد من الإنترنت وحاول تاني.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
+  const signInBtn = h("button", { class: "btn btn-primary", attrs: { type: "button" } }, "ربط الحساب (عندي حساب بالفعل)");
+  signInBtn.addEventListener("click", () => act("signin", signInBtn));
+  const signUpBtn = h("button", { class: "btn btn-outline", attrs: { type: "button" }, style: { marginTop: "8px" } }, "إنشاء الحساب السحابي (أول موبايل بس)");
+  signUpBtn.addEventListener("click", () => act("signup", signUpBtn));
+
+  openSheet(h("div", {}, [
+    h("h2", {}, "ربط حساب المزامنة"),
+    h("p", { style: { fontSize: "12.5px", color: "var(--c-text-muted)", margin: "0 0 12px", lineHeight: "1.8" } },
+      "ده حساب المزامنة اللي بيخلي كل الموبايلات تشوف نفس الشركات والفواتير. " +
+      "على أول موبايل: «إنشاء الحساب». على أي موبايل تاني: «ربط الحساب» بنفس الإيميل والباسورد بالظبط. " +
+      "الربط بيحصل مرة واحدة بس لكل جهاز، وبعدها المزامنة تلقائية."),
+    err,
+    h("div", { class: "form-field" }, [h("label", {}, "البريد الإلكتروني"), email]),
+    h("div", { class: "form-field" }, [h("label", {}, "كلمة المرور"), pw]),
+    signInBtn,
+    signUpBtn,
+    h("button", { class: "btn btn-text", style: { width: "100%", marginTop: "6px" }, attrs: { type: "button" },
+      on: { click: async () => {
+        if (!/^\S+@\S+\.\S+$/.test(email.value.trim())) return fail("اكتب الإيميل الأول، وبعدين اضغط هنا.");
+        try { await cloudPasswordReset(email.value); toast("اتبعت إيميل استرجاع كلمة المرور — شوف الـ Inbox والـ Spam.", "success", 7000); }
+        catch (e) { fail(e.message); }
+      } } }, "نسيت باسورد حساب المزامنة؟"),
   ]));
 }

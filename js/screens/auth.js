@@ -148,6 +148,9 @@ function setupForm(container, onSuccess) {
 // ---------------------------------------------------------------
 function loginForm(container, onSuccess) {
   const emailField = h("input", { attrs: { type: "email", required: true, autocomplete: "email" } });
+  // الإيميل المسجّل بيتملى لوحده — الباسورد بس هو اللي بيتكتب، وده
+  // بيحصل مرة واحدة وبعدها الدخول بيبقى مباشر على الجهاز ده.
+  getRegisteredEmail().then((email) => { if (email && !emailField.value) emailField.value = email; }).catch(() => {});
   const pw = pwField("login-pw", "password", "current-password");
   const errorBanner = h("div", { class: "banner error", style: { display: "none" } });
   const submitBtn = h("button", { class: "btn btn-primary", attrs: { type: "submit" } }, [h("span", {}, t("login_btn"))]);
@@ -178,6 +181,8 @@ function loginForm(container, onSuccess) {
     errorBanner,
     h("div", { class: "form-field" }, [h("label", {}, t("email")), emailField]),
     pw.field,
+    h("div", { style: { fontSize: "11.5px", color: "var(--c-text-muted)", margin: "0 0 10px", lineHeight: "1.7" } },
+      "هتفضل مسجّل دخول على الجهاز ده، ومش هيطلب منك الإيميل والباسورد كل مرة."),
     submitBtn,
     h("button", { class: "btn btn-text", style: { width: "100%", marginTop: "6px" }, attrs: { type: "button" },
       on: { click: () => showForgot(container, onSuccess) } }, "نسيت كلمة المرور؟"),

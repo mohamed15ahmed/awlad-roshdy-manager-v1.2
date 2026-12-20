@@ -8,6 +8,7 @@ import { hasRecoveryKey } from "../auth.js";
 import { syncBadge } from "./sync-badge.js";
 import { startBackupFlow } from "./backup-ui.js";
 import { showRecoveryKeySheet } from "./auth.js";
+import { getCloudStatus, syncNow } from "../cloud.js";
 
 function greeting() {
   const h24 = new Date().getHours();
@@ -22,8 +23,8 @@ export async function renderDashboard(container, navigate) {
     h("div", { class: "stat-grid" }, Array.from({ length: 4 }, () => h("div", { class: "skeleton", style: { height: "72px" } }))),
   ]));
 
-  const [stats, companies, invoices, storageEst, backup, recoveryOk] = await Promise.all([
-    computeStats(), listCompanies(), listInvoices(), estimateStorageUsage(), getBackupStatus(), hasRecoveryKey(),
+  const [stats, companies, invoices, storageEst, backup, recoveryOk, cloud] = await Promise.all([
+    computeStats(), listCompanies(), listInvoices(), estimateStorageUsage(), getBackupStatus(), hasRecoveryKey(), getCloudStatus(),
   ]);
 
   const companiesById = Object.fromEntries(companies.map((c) => [c.id, c]));
@@ -45,6 +46,19 @@ export async function renderDashboard(container, navigate) {
     alerts.push(h("div", { class: "banner info", style: { flexDirection: "column", alignItems: "stretch", gap: "8px" } }, [
       h("div", {}, "🔑 لم تنشئ مفتاح استرجاع كلمة المرور بعد. من غيره، لو نسيت الباسورد مفيش طريقة لاسترجاع البيانات."),
       h("button", { class: "btn btn-outline", style: { padding: "10px" }, attrs: { type: "button" }, on: { click: () => showRecoveryKeySheet({ requirePassword: true, onDone: redraw }) } }, "إنشاء مفتاح الاسترجاع"),
+    ]));
+  }
+  // حالة المزامنة: تنبيه بس لو فيه حاجة محتاجة فعل (مش مربوط / فشلت).
+  // لو كل حاجة متزامنة، ما نزعجش صاحب المحل بأي رسالة.
+  if (cloud.configured && !cloud.linked) {
+    alerts.push(h("div", { class: "banner info", style: { flexDirection: "column", alignItems: "stretch", gap: "8px" } }, [
+      h("div", {}, "☁️ المزامنة السحابية مفعّلة بس الجهاز ده لسه مش مربوط، فبياناته مش هتوصل للموبايلات التانية."),
+      h("button", { class: "btn btn-outline", style: { padding: "10px" }, attrs: { type: "button" }, on: { click: () => navigate("#/settings") } }, "ربط الجهاز من الإعدادات"),
+    ]));
+  } else if (cloud.linked && cloud.lastError) {
+    alerts.push(h("div", { class: "banner warning", style: { flexDirection: "column", alignItems: "stretch", gap: "8px" } }, [
+      h("div", {}, `⚠ المزامنة وقفت: ${cloud.lastError}`),
+      h("button", { class: "btn btn-secondary", style: { padding: "10px" }, attrs: { type: "button" }, on: { click: async () => { await syncNow(); redraw(); } } }, "حاول المزامنة تاني"),
     ]));
   }
   if (storageEst.quota && storageEst.usage / storageEst.quota > 0.8) {

@@ -13,13 +13,15 @@ export function renderAboutScreen(container, navigate) {
       h("div", { style: { fontSize: "13px", color: "var(--c-text-muted)", margin: "2px 0" } }, "أولاد رشدي | Awlad Roshdy"),
       h("div", { style: { fontSize: "12.5px", color: "var(--c-text-muted)" } }, t("tagline")),
       h("div", { style: { fontSize: "11.5px", color: "var(--c-secondary-dark)", marginTop: "4px" } }, t("powered_by_ai")),
-      h("div", { style: { fontSize: "11px", color: "var(--c-text-muted)", marginTop: "14px" } }, `${t("version")} 1.2.0`),
+      h("div", { style: { fontSize: "11px", color: "var(--c-text-muted)", marginTop: "14px" } }, `${t("version")} 1.3.1`),
     ]),
 
     h("div", { class: "card", style: { marginTop: "14px" } }, [
       h("h2", { style: { fontSize: "13px", color: "var(--c-text-muted)", margin: "0 0 4px" } }, t("management")),
-      h("div", { class: "about-contact" }, [h("span", {}, "الحاج / محمد رشدي"), h("a", { attrs: { href: "tel:01271712929" } }, "01271712929")]),
-      h("div", { class: "about-contact" }, [h("span", {}, "الحاج / أحمد رشدي"), h("a", { attrs: { href: "tel:01030831446" } }, "01030831446")]),
+      // أرقام التليفونات اتشالت من هنا قصداً: لو التطبيق اترفع على
+      // GitHub عام، أي حد معاه اللينك كان هيشوفها. الأسماء بس.
+      h("div", { class: "about-contact" }, [h("span", {}, "الحاج / محمد رشدي")]),
+      h("div", { class: "about-contact" }, [h("span", {}, "الحاج / أحمد رشدي")]),
     ]),
   ]);
   mount(container, node);
